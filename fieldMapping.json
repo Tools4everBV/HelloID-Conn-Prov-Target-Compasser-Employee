@@ -1,0 +1,176 @@
+{
+  "Version": "v1",
+  "MappingFields": [
+    {
+      "Name": "type",
+      "Description": "User type in Compasser",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Fixed",
+          "Value": "\"begeleider\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    },
+    {
+      "Name": "project_ids",
+      "Description": "Array of project IDs based on contract CostCenter mapping",
+      "Type": "Array",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Complex",
+          "Value": "\"function getProjectIds() {\\n  // Mapping between location and project_id\\n  const projectHashTable = {\\n    'Administration': 1001,\\n    'Sales': 2001,\\n    'Development': 3001\\n  };\\n  \\n  const contractsInScope = Person.Contracts.filter(c => c.Context.InConditions === true);\\n  const projects = [];\\n  \\n  for (const contract of contractsInScope) {\\n    const costCenter = contract.CostCenter.Name;\\n    if (projectHashTable[costCenter]) {\\n      projects.push(projectHashTable[costCenter]);\\n    }\\n  }\\n  \\n  return projects.length > 0 ? projects : [];\\n}\\ngetProjectIds();\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    },
+    {
+      "Name": "gender",
+      "Description": "Gender code (M/F/U)",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Complex",
+          "Value": "\"function getGender() {\\n  const gender = Person.Details.Gender;\\n  if (gender === 'Man' || gender === 'Male') {\\n    return 'M';\\n  } else if (gender === 'Vrouw' || gender === 'Female') {\\n    return 'F';\\n  }\\n  return 'U';\\n}\\ngetGender();\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    },
+    {
+      "Name": "remindoconnect_code",
+      "Description": "",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Complex",
+          "Value": "\"function getEmail() {\\r\\n    let mail = '';\\r\\n        if (typeof Person.Accounts._93b1b89dce7c48799f8162b00af370bc.userPrincipalName !== 'undefined' && Person.Accounts._93b1b89dce7c48799f8162b00af370bc.userPrincipalName) {\\r\\n            mail = Person.Accounts._93b1b89dce7c48799f8162b00af370bc.userPrincipalName;\\r\\n        } return mail;\\r\\n    }\\r\\ngetEmail()\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    },
+    {
+      "Name": "linkname",
+      "Description": "",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Complex",
+          "Value": "\"function getLinkName() {\\n  const convention = Person.Name.Convention;\\n  const middlenamePartner = Person.Name.FamilyNamePartnerPrefix || '';\\n  const middlenameBirth = Person.Name.FamilyNamePrefix || '';\\n  \\n  if (convention === 'B' || convention === 'BP') {\\n    return middlenameBirth;\\n  } else if (convention === 'P' || convention === 'PB') {\\n    return middlenamePartner;\\n  }\\n  return convention;\\n}\\ngetLinkName();\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    },
+    {
+      "Name": "letters",
+      "Description": "",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Field",
+          "Value": "\"Person.Name.Initials\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    },
+    {
+      "Name": "email",
+      "Description": "",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Complex",
+          "Value": "\"function getEmail() {\\r\\n    let mail = '';\\r\\n        if (typeof Person.Accounts._93b1b89dce7c48799f8162b00af370bc.mail !== 'undefined' && Person.Accounts._93b1b89dce7c48799f8162b00af370bc.mail) {\\r\\n            mail = Person.Accounts._93b1b89dce7c48799f8162b00af370bc.mail;\\r\\n        } return mail;\\r\\n    }\\r\\ngetEmail()\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    },
+    {
+      "Name": "firstname",
+      "Description": "",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Field",
+          "Value": "\"Person.Name.GivenName\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    },
+    {
+      "Name": "lastname",
+      "Description": "",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Complex",
+          "Value": "\"// generateSurnameOption1.js [https://github.com/Tools4everBV/HelloID-Lib-Prov-HelperFunctions/blob/master/Javascript/Target/Surname_Lastname/Scripts/generateSurnameOption1.js]\\n//\\n// Mapping logic to generate the Surname according to the following convention.\\n// B\\tvan den Boele\\n// BP\\tvan den Boele – de Vries\\n// P\\tde Vries\\n// PB   de Vries – van den Boele\\nfunction generateSurname() {\\n    let nickName = Person.Name.NickName;\\n    let middleName = Person.Name.FamilyNamePrefix;\\n    let lastName = Person.Name.FamilyName;\\n    let middleNamePartner = Person.Name.FamilyNamePartnerPrefix;\\n    let lastNamePartner = Person.Name.FamilyNamePartner;\\n    let convention = Person.Name.Convention;\\n\\n    let surName = '';\\n    switch (convention) {\\n        case \\\"BP\\\":\\n            if (typeof middleName !== 'undefined' && middleName) { surName = surName + middleName + ' ' }\\n            surName = surName + lastName;\\n\\n            surName = surName + ' - ';\\n            if (typeof middleNamePartner !== 'undefined' && middleNamePartner) { surName = surName + middleNamePartner + ' ' }\\n            surName = surName + lastNamePartner;\\n            break;\\n        case \\\"PB\\\":\\n            if (typeof middleNamePartner !== 'undefined' && middleNamePartner) { surName = surName + middleNamePartner + ' ' }\\n            surName = surName + lastNamePartner;\\n\\n            surName = surName + ' - ';\\n            if (typeof middleName !== 'undefined' && middleName) { surName = surName + middleName + ' ' }\\n            surName = surName + lastName;\\n            break;\\n        case \\\"P\\\":\\n            if (typeof middleNamePartner !== 'undefined' && middleNamePartner) { surName = surName + middleNamePartner + ' ' }\\n            surName = surName + lastNamePartner;\\n            break;\\n        case \\\"B\\\":\\n        default:\\n            if (typeof middleName !== 'undefined' && middleName) { surName = surName + middleName + ' ' }\\n            surName = surName + lastName;\\n            break;\\n    }\\n    // Trim spaces at start and end\\n    surName = surName.trim();\\n\\n    // Shorten string to maxAttributeLength \\n    const maxAttributeLength = 64;\\n    surName = surName.substring(0, maxAttributeLength);\\n\\n    return surName;\\n}\\n\\ngenerateSurname();\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    },
+    {
+      "Name": "remote_id",
+      "Description": "",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Field",
+          "Value": "\"Person.ExternalId\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
+        }
+      ]
+    }
+  ],
+  "UniqueFieldNames": []
+}

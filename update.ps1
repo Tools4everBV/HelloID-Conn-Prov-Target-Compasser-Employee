@@ -1,99 +1,22 @@
-#####################################################
+#################################################
 # HelloID-Conn-Prov-Target-Compasser-Employee-Update
-#
-# Version: 1.1.0
-#####################################################
-# Initialize default values
-$config = $configuration | ConvertFrom-Json
-$p = $person | ConvertFrom-Json
-$aRef = $AccountReference | ConvertFrom-Json
-$success = $false
-$auditLogs = [System.Collections.Generic.List[PSCustomObject]]::new()
-
-$middlenamePartner = $p.Name.familyNamePartnerPrefix
-$middlenameBirth = $p.Name.FamilyNamePrefix
-
-if ($p.Name.convention -eq "b") {
-    $middlename = $p.Name.FamilyNamePrefix
-}
-if ($p.Name.convention -eq "bp") {
-    $middlename = $p.Name.FamilyNamePrefix
-}
-if ($p.Name.convention -eq "p") {
-    $middlename = $p.Name.familyNamePartnerPrefix
-}
-if ($p.Name.convention -eq "pb") {
-    $middlename = $p.Name.familyNamePartnerPrefix
-}
-
-if ($p.Name.convention -eq "b") {
-    $lastname = $p.Name.FamilyName
-}
-if ($p.Name.convention -eq "bp") {
-    $lastname = $p.Name.FamilyName + " - " 
-    if ($middlenamePartner -eq "") { $lastname = $lastname + " " + $p.Name.familyNamePartner }
-    else { $lastname = $lastname + $middlenamePartner + " " + $p.Name.familyNamePartner }
-}
-
-if ($p.Name.convention -eq "p") {
-    $lastname = $p.Name.familyNamePartner
-       
-}
-if ($p.Name.convention -eq "pb") {
-    $lastname = $p.Name.familyNamePartner + " - " 
-    if ($middlenameBirth -eq "") { $lastname = $lastname + $p.Name.familyName }
-    else { $lastname = $lastname + $middlenameBirth + " " + $p.Name.FamilyName }
-}
-
-
-$gender = switch ($p.Details.gender) {
-    { ($_ -eq "man") -or ($_ -eq "male") } { 
-        "M"
-    }
-    { ($_ -eq "vrouw") -or ($_ -eq "female") } {
-        "F"
-    }
-    Default {
-        "U"
-    }
-}
-
-$mappingContractAttribute = { $_.CostCenter.Name }
-# mapping between location and project_id
-$projectHashTable = @{
-    "Administration" = 1001
-    "Sales"          = 2001
-    "Development"    = 3001
-}
-
-# Account mapping
-$account = [PSCustomObject]@{
-    type                = 'begeleider'
-    firstname           = $p.Name.GivenName
-    letters             = $p.Name.Initials
-    lastname            = $lastname
-    linkname            = $middleName
-    gender              = $gender
-    email               = $p.Accounts.MicrosoftActiveDirectory.mail
-    remote_id           = $p.ExternalId
-    remindoconnect_code = $p.Accounts.MicrosoftActiveDirectory.userPrincipalName
-    project_ids         = "" #Project_id determined automatically later in script
-}
-
-#sets null value's to an empty string. This is used for the comparison later in the script
-$account.psobject.Properties | ForEach-Object { if ($null -eq $_.value) { $_.value = '' } }
+# PowerShell V2
+#################################################
 
 # Enable TLS1.2
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 
-# Set debug logging
-switch ($($config.IsDebug)) {
-    $true { $VerbosePreference = 'Continue' }
-    $false { $VerbosePreference = 'SilentlyContinue' }
+# Script Mapping
+$projectIdsLookupValue = { $_.CostCenter.Name }
+
+$projectMappingTable = @{
+    "Standaard kostenplaats '000002'" = 1001
+    "Sales"                           = 2001
+    "Development"                     = 3001
 }
 
 #region functions
-function Resolve-CompasserError {
+function Resolve-Compasser-EmployeeError {
     [CmdletBinding()]
     param (
         [Parameter(Mandatory)]
@@ -107,195 +30,227 @@ function Resolve-CompasserError {
             ErrorDetails     = $ErrorObject.Exception.Message
             FriendlyMessage  = $ErrorObject.Exception.Message
         }
-        if ($ErrorObject.ErrorDetails) {
-            $errorExceptionDetails = $ErrorObject.ErrorDetails
+        if (-not [string]::IsNullOrEmpty($ErrorObject.ErrorDetails.Message)) {
+            $httpErrorObj.ErrorDetails = $ErrorObject.ErrorDetails.Message
         }
-        elseif ($ErrorObject.Exception.Response) {
-            $reader = New-Object System.IO.StreamReader( $ErrorObject.Exception.Response.GetResponseStream())
-            $errorExceptionDetails = $reader.ReadToEnd()
-            $reader.Dispose()
-        }
-
-        if (-not [string]::IsNullOrWhiteSpace($errorExceptionDetails)) {
-            $httpErrorObj.ErrorDetails = $errorExceptionDetails
-            try {
-                $convertedErrorDetails = $httpErrorObj.ErrorDetails | ConvertFrom-Json
-                $httpErrorObj.FriendlyMessage = $convertedErrorDetails.error_description
+        elseif ($ErrorObject.Exception.GetType().FullName -eq 'System.Net.WebException') {
+            if ($null -ne $ErrorObject.Exception.Response) {
+                $streamReaderResponse = [System.IO.StreamReader]::new($ErrorObject.Exception.Response.GetResponseStream()).ReadToEnd()
+                if (-not [string]::IsNullOrEmpty($streamReaderResponse)) {
+                    $httpErrorObj.ErrorDetails = $streamReaderResponse
+                }
             }
-            catch {
+        }
+        try {
+            $errorDetailsObject = ($httpErrorObj.ErrorDetails | ConvertFrom-Json)
+            if ($errorDetailsObject.error_description) {
+                $httpErrorObj.FriendlyMessage = $errorDetailsObject.error_description
+            }
+            else {
                 $httpErrorObj.FriendlyMessage = $httpErrorObj.ErrorDetails
             }
+        }
+        catch {
+            $httpErrorObj.FriendlyMessage = $httpErrorObj.ErrorDetails
+            Write-Warning $_.Exception.Message
         }
         Write-Output $httpErrorObj
     }
 }
 
-function Get-Token {
+function ConvertTo-HelloIDAccountObject {
     [CmdletBinding()]
     param (
+        [Parameter(Mandatory, ValueFromPipeline)]
         [object]
-        $config
+        $InputObject
     )
     process {
-        try {
-            $tokenHeaders = [System.Collections.Generic.Dictionary[string, string]]::new()
-            $tokenHeaders.Add("Content-Type", "application/x-www-form-urlencoded")
+        $returnObject = $InputObject | Select-Object -Property $outputContext.Data.PSObject.Properties.Name
+        if ($outputContext.Data.PSObject.Properties.Name -contains 'project_ids') {
 
-            $body = "client_secret=$($config.clientSecret)&grant_type=client_credentials&client_id=$($config.clientId)"
-
-            $response = Invoke-RestMethod "$($config.baseUrl)/oauth2/token" -Method 'POST' -Headers $tokenHeaders -Body $body -Verbose:$false
-            Write-Output $response.access_token
+            if ($null -ne $InputObject.projects.id) {
+                $returnObject.project_ids = @($InputObject.projects.id)
+            }
         }
-        catch {
-            $PSCmdlet.ThrowTerminatingError($_)
-        }
-        
+        return $returnObject
     }
 }
 #endregion
 
-# Begin
 try {
-    $headers = [System.Collections.Generic.Dictionary[string, string]]::new()
-    $headers.Add('Content-Type', 'application/json; charset=utf-8')
-    $headers.Add('Accept', 'application/json; charset=utf-8')
-    $headers.Add('Authorization', 'Bearer ' + (Get-Token -Config $config))
-
-    Write-Verbose "Verifying if a $($account.firstname) $($account.lastname) account for [$($p.DisplayName)] exists"
-
-    if ($null -eq $aRef) {
-        throw 'No account reference is available'
-    }
-    elseif (-not ($aRef -match '^[0-9]')) {
-        throw 'The Account reference does not start with a numeric character, which is not allowed'
+    # Verify if [accountReference] has a value
+    if ([string]::IsNullOrEmpty($($actionContext.References.Account))) {
+        throw 'The account reference could not be found'
     }
 
-    $splatParams = @{
-        Uri         = "$($config.BaseUrl)/oauth2/v1/resource/users/$($aRef)"
+    # Account object is built in fieldMapping and available in actionContext.Data
+    # Sets null value's to an empty string. This is used for the comparison later in the script
+    $actionContext.Data.PSObject.Properties | ForEach-Object { if ($null -eq $_.value) { $_.value = '' } }
+
+    # Get access token
+    $tokenHeaders = @{
+        'Content-Type' = 'application/x-www-form-urlencoded'
+    }
+    $body = "client_secret=$($actionContext.Configuration.clientSecret)&grant_type=client_credentials&client_id=$($actionContext.Configuration.clientId)"
+    $tokenResponse = Invoke-RestMethod "$($actionContext.Configuration.baseUrl)/oauth2/token" -Method 'POST' -Headers $tokenHeaders -Body $body
+
+    $headers = @{
+        Accept        = 'application/json; charset=utf-8'
+        Authorization = 'Bearer ' + $($tokenResponse.access_token)
+    }
+
+    [array]$contractsInScope = $personContext.Person.Contracts | Where-Object { $_.Context.InConditions -eq $true -or $actionContext.DryRun -eq $true }
+    if ($null -eq $contractsInScope) {
+        throw 'No contracts in scope'
+    }
+
+    if ((($contractsInScope | Select-Object $projectIdsLookupValue).$projectIdsLookupValue | Measure-Object).count -ne $contractsInScope.count) {
+        Write-Verbose "Not all contracts hold a value with the Contract Property [$projectIdsLookupValue]. Verify the Contract Property or your source mapping." -Verbose
+        throw  "Not all contracts hold a value with the Contract Property [$projectIdsLookupValue]. Verify the Contract Property or your source mapping."
+    }
+
+    $locationMapping = ($contractsInScope | Select-Object  $projectIdsLookupValue).$projectIdsLookupValue
+    $projects = [System.Collections.Generic.List[System.Object]]::new()
+    foreach ($project in $locationMapping) {
+        if ($null -eq $projectMappingTable[$project]) {
+            throw "the contract property [$($projectIdsLookupValue)] with value [$($project)] is not found in the projects mapping"
+        }
+        $projects.Add($projectMappingTable[$project])
+    }
+
+    if ($actionContext.Data.PSObject.Properties.Name -notContains 'project_ids' ) {
+        throw "The connector requires a 'project_ids' property in the FieldMapping"
+    }
+    $actionContext.Data.project_ids = @($projects | Select-Object -Unique)
+    $outputContext.Data.project_ids = @($projects | Select-Object -Unique)
+
+
+    Write-Information 'Verifying if a Compasser-Employee account exists'
+    $splatGetUserParams = @{
+        Uri         = "$($actionContext.Configuration.BaseUrl)/oauth2/v1/resource/users/$($actionContext.References.Account)"
         Method      = 'GET'
         Headers     = $headers
         ContentType = 'application/json'
     }
-    $responseUser = Invoke-RestMethod @splatParams
+    $correlatedAccount = (Invoke-RestMethod @splatGetUserParams).users
 
-    [array]$contractsInScope = $p.contracts | Where-Object { $_.Context.InConditions -eq $true }
-    if ($null -eq $contractsInScope) {
-        throw "Unable to update account for employee [$($account.remote_id)]. No contracts in scope"
-    }
-
-    if ((($contractsInScope | Select-Object $mappingContractAttribute).$mappingContractAttribute | Measure-Object).count -ne $contractsInScope.count) {
-        Write-Verbose "Not all contracts hold a value with the Contract Property [$mappingContractAttribute]. Verify the Contract Property or your source mapping." -Verbose
-        throw  "Not all contracts hold a value with the Contract Property [$mappingContractAttribute]. Verify the Contract Property or your source mapping."
-    }
-
-    $locationMapping = ($contractsInScope | Select-Object  $mappingContractAttribute).$mappingContractAttribute
-    
-    $projects = [System.Collections.Generic.List[System.Object]]::new()
-    foreach ($project in $locationMapping) {
-        if ($null -eq $projectHashTable[$project]) {
-            throw "the contract property [$($mappingContractAttribute)] with value [$($project)] is not found in the projects mapping"
+    if ($null -ne $correlatedAccount) {
+        $outputContext.PreviousData = $correlatedAccount | ConvertTo-HelloIDAccountObject
+        # Always compare the account against the current account in target system
+        $splatCompareProperties = @{
+            ReferenceObject  = @($correlatedAccount.PSObject.Properties)
+            DifferenceObject = @(($actionContext.Data | Select-Object * -ExcludeProperty project_ids).PSObject.Properties)
         }
-        $projects.Add($projectHashTable[$project])
-    }
-    $account.project_ids = $projects
 
-    # Verify if the account must be updated
-    # Always compare the account against the current account in target system
-    $splatCompareProperties = @{
-        ReferenceObject  = @($responseUser.users.PSObject.Properties)
-        DifferenceObject = @($account.PSObject.Properties)
-    }
+        $splatCompareProjectIds = @{
+            ReferenceObject  = @($correlatedAccount.projects.id)
+            DifferenceObject = @($actionContext.Data.project_ids)
+        }
+        if ($null -eq $correlatedAccount.projects.id) {
+            $splatCompareProjectIds.ReferenceObject = @()
+        }
 
-    $splatCompareProjectIds = @{
-        ReferenceObject  = @($responseUser.users.projects.id)
-        DifferenceObject = @($account.project_ids)
-    }
+        if ($null -eq $actionContext.Data.project_ids) {
+            $splatCompareProjectIds.DifferenceObject = @()
+        }
+        $propertiesChanged = $null
+        $propertiesChanged = (Compare-Object @splatCompareProperties -PassThru).Where({ $_.SideIndicator -eq '=>' })
+        $projectIdsChanged = (Compare-Object @splatCompareProjectIds)
 
-    $propertiesChanged = (Compare-Object @splatCompareProperties -PassThru).Where({ $_.SideIndicator -eq '=>' })
-    $projectIdsChanged = (Compare-Object @splatCompareProjectIds)
+        if ($projectIdsChanged) {
+            $propertiesChanged += [PSCustomObject]@{
+                name  = 'project_ids'
+                value = $actionContext.Data.project_ids
+            }
+        }
 
-    if (-not $projectIdsChanged) {
-        $propertiesChanged = ($propertiesChanged | Where-Object { $_.Name -ne "project_ids" })
-    }
-
-    if ($propertiesChanged) {
-        $action = 'Update'
-        Write-Verbose "Account property(s) required to update: [$($propertiesChanged.name -join ",")]"
-        $dryRunMessage = "Account property(s) required to update: [$($propertiesChanged.name -join ",")]"
+        if ($propertiesChanged) {
+            $lifecycleProcess = 'UpdateAccount'
+        }
+        else {
+            $lifecycleProcess = 'NoChanges'
+        }
     }
     else {
-        $action = 'NoChanges'
-        $dryRunMessage = "No changes will be made to the account during enforcement"
-    }
-
-    # Add an auditMessage showing what will happen during enforcement
-    if ($dryRun -eq $true) {
-        Write-Warning "[DryRun] $dryRunMessage"
+        $lifecycleProcess = 'NotFound'
     }
 
     # Process
-    if (-not($dryRun -eq $true)) {
-        switch ($action) {
-            'Update' {
-                Write-Verbose "Updating $($account.firstname) $($account.lastname) account with accountReference: [$aRef]"
-                $body = @{}
-                foreach ($property in $propertiesChanged) {
-                    if ($property.name -eq "project_ids") {
-                        $body["$($property.name)"] = @($property.value.id)
-                    }
-                    else {
-                        $body["$($property.name)"] = "$($property.value)"
-                    }
+    switch ($lifecycleProcess) {
+        'UpdateAccount' {
+            Write-Information "Account property(s) required to update: [$($propertiesChanged.name -join ',')]"
+            $body = @{}
+            foreach ($property in $propertiesChanged) {
+                if ($property.name -eq "project_ids") {
+                    $body["$($property.name)"] = @($property.value)
                 }
-                
-                $splatParams = @{
-                    Uri         = "$($config.BaseUrl)/v1/resource/users/$aref"
-                    Method      = 'PUT'
-                    Headers     = $headers
-                    ContentType = 'application/json'
-                    Body        = $body | ConvertTo-Json
+                else {
+                    $body["$($property.name)"] = "$($property.value)"
                 }
-                $null = Invoke-RestMethod @splatParams
-                break
             }
 
-            'NoChanges' {
-                Write-Verbose "No changes to $($account.firstname) $($account.lastname) account with accountReference: [$aRef]"
-                break
+            $splatUpdateParams = @{
+                Uri         = "$($actionContext.Configuration.BaseUrl)/oauth2/v1/resource/users/$($actionContext.References.Account)"
+                Method      = 'PUT'
+                Headers     = $headers
+                ContentType = 'application/json'
+                Body        = $body | ConvertTo-Json
             }
+
+            if (-not($actionContext.DryRun -eq $true)) {
+                Write-Information "Updating Compasser-Employee account with accountReference: [$($actionContext.References.Account)]"
+                $responseUpdate = Invoke-RestMethod @splatUpdateParams
+                $outputContext.Data = $responseUpdate | ConvertTo-HelloIDAccountObject
+            }
+            else {
+                Write-Information "[DryRun] Update Compasser-Employee account with accountReference: [$($actionContext.References.Account)], will be executed during enforcement"
+            }
+
+            $outputContext.Success = $true
+            $outputContext.AuditLogs.Add([PSCustomObject]@{
+                    Message = "Update account was successful, Account property(s) updated: [$($propertiesChanged.name -join ',')]"
+                    IsError = $false
+                })
+            break
         }
 
-        $success = $true
-        $auditLogs.Add([PSCustomObject]@{
-                Message = 'Update account was successful'
-                IsError = $false
-            })
+        'NoChanges' {
+            Write-Information "No changes to Compasser-Employee account with accountReference: [$($actionContext.References.Account)]"
+            $outputContext.Success = $true
+            $outputContext.AuditLogs.Add([PSCustomObject]@{
+                    Message = "No changes to Compasser-Employee account with accountReference: [$($actionContext.References.Account)]"
+                    IsError = $false
+                })
+            break
+        }
+
+        'NotFound' {
+            Write-Information "Compasser-Employee account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
+            $outputContext.Success = $false
+            $outputContext.AuditLogs.Add([PSCustomObject]@{
+                    Message = "Compasser-Employee account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
+                    IsError = $true
+                })
+            break
+        }
     }
 }
 catch {
-    $success = $false
+    $outputContext.Success = $false
     $ex = $PSItem
     if ($($ex.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Commands.HttpResponseException') -or
         $($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
-        $errorObj = Resolve-CompasserError -ErrorObject $ex
-        $auditMessage = "Could not update $($account.firstname) $($account.lastname) account. Error: $($errorObj.FriendlyMessage)"
-        Write-Verbose "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
+        $errorObj = Resolve-Compasser-EmployeeError -ErrorObject $ex
+        $auditLogMessage = "Could not update Compasser-Employee account: [$($actionContext.References.Account)]. Error: $($errorObj.FriendlyMessage)"
+        Write-Warning "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
     }
     else {
-        $auditMessage = "Could not update $($account.firstname) $($account.lastname) account. Error: $($ex.Exception.Message)"
-        Write-Verbose "Error at Line '$($ex.ScriptLineNumber)': $($ex.Line). Error: $($ex.Exception.Message)"
+        $auditLogMessage = "Could not update Compasser-Employee account: [$($actionContext.References.Account)]. Error: $($ex.Exception.Message)"
+        Write-Warning "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
     }
-    $auditLogs.Add([PSCustomObject]@{
-            Message = $auditMessage
+    $outputContext.AuditLogs.Add([PSCustomObject]@{
+            Message = $auditLogMessage
             IsError = $true
         })
-    # End
-}
-finally {
-    $result = [PSCustomObject]@{
-        Success   = $success
-        Account   = $account
-        Auditlogs = $auditLogs
-    }
-    Write-Output $result | ConvertTo-Json -Depth 10
 }
